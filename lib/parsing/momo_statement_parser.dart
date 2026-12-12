@@ -1,26 +1,7 @@
 import '../models/transaction.dart';
+import 'statement_layout.dart';
 
-/// Un caractère d'une page de relevé, avec sa boîte englobante en
-/// coordonnées PDF (origine en bas à gauche : `top` > `bottom`). Produit par
-/// l'extraction PDF (voir MomoStatementImportService), dans l'ordre de
-/// lecture du texte — espaces et retours à la ligne compris.
-class StatementGlyph {
-  const StatementGlyph({
-    required this.page,
-    required this.char,
-    required this.left,
-    required this.top,
-    required this.right,
-    required this.bottom,
-  });
-
-  final int page;
-  final String char;
-  final double left;
-  final double top;
-  final double right;
-  final double bottom;
-}
+export 'statement_layout.dart' show StatementGlyph;
 
 /// Une ligne du tableau "Détails de la transaction" d'un relevé MTN MoMo
 /// (export PDF de l'app MoMo).
@@ -75,69 +56,6 @@ const _mois = {
 
 final _date = RegExp(r'^(\d{1,2}) ([^\s.]+)\.? (\d{4}) (\d{2}):(\d{2})$');
 
-/// Mot reconstitué : suite de caractères non blancs consécutifs dans
-/// l'ordre de lecture et sur une même ligne.
-class _Word {
-  _Word(this.page, this.left, this.y);
-  final int page;
-  final double left;
-
-  /// Centre vertical du premier caractère alphanumérique (les boîtes des
-  /// signes de ponctuation sont décalées verticalement).
-  double y;
-  bool yFromAlnum = false;
-  final StringBuffer text = StringBuffer();
-}
-
-List<_Word> _words(List<StatementGlyph> glyphs) {
-  final words = <_Word>[];
-  _Word? cur;
-  StatementGlyph? prev;
-  final alnum = RegExp(r'[0-9A-Za-zÀ-ÿ]');
-  for (final g in glyphs) {
-    if (g.char.trim().isEmpty) {
-      cur = null;
-      prev = null;
-      continue;
-    }
-    final mid = (g.top + g.bottom) / 2;
-    final rupture = cur == null ||
-        prev!.page != g.page ||
-        g.left < prev.left ||
-        g.left - prev.right > 3 ||
-        (mid - (prev.top + prev.bottom) / 2).abs() > 3.5;
-    if (rupture) {
-      cur = _Word(g.page, g.left, mid);
-      words.add(cur);
-    }
-    if (!cur.yFromAlnum && alnum.hasMatch(g.char)) {
-      cur.y = mid;
-      cur.yFromAlnum = true;
-    }
-    cur.text.write(g.char);
-    prev = g;
-  }
-  return words;
-}
-
-/// Regroupe des mots en lignes (de haut en bas, puis de gauche à droite) et
-/// les joint par des espaces.
-String _texte(List<_Word> words) {
-  final tries = [...words]..sort((a, b) => b.y.compareTo(a.y));
-  final lignes = <List<_Word>>[];
-  for (final w in tries) {
-    if (lignes.isNotEmpty && (lignes.last.first.y - w.y).abs() <= 2.5) {
-      lignes.last.add(w);
-    } else {
-      lignes.add([w]);
-    }
-  }
-  return lignes
-      .map((l) => (l..sort((a, b) => a.left.compareTo(b.left))).map((w) => w.text).join(' '))
-      .join(' ')
-      .trim();
-}
-
 enum _Col { date, type, aDe, nom, montant, id, frais, taxe, solde, ref }
 
 /// Analyse un relevé MTN MoMo à partir des caractères positionnés de ses
@@ -146,20 +64,20 @@ enum _Col { date, type, aDe, nom, montant, id, frais, taxe, solde, ref }
 /// il commence et à la ligne de transaction dont la date est la plus proche
 /// verticalement (les cellules multi-lignes sont centrées sur la date).
 MomoStatementParseResult parseMomoStatement(List<StatementGlyph> glyphs) {
-  final parPage = <int, List<_Word>>{};
-  for (final w in _words(glyphs)) {
+  final parPage = <int, List<StatementWord>>{};
+  for (final w in statementWords(glyphs)) {
     (parPage[w.page] ??= []).add(w);
   }
 
   final rows = <MomoStatementRow>[];
   for (final page in parPage.keys.toList()..sort()) {
     final words = parPage[page]!;
-    final montantHeader = words.where((w) => w.text.toString() == 'Montant').firstOrNull;
+    final montantHeader = words.where((w) => w.text == 'Montant').firstOrNull;
     if (montantHeader == null) continue;
     final hy = montantHeader.y;
     final enTete = words.where((w) => (w.y - hy).abs() <= 12).toList();
     double? x(bool Function(String) test) =>
-        enTete.where((w) => test(w.text.toString())).firstOrNull?.left;
+        enTete.where((w) => test(w.text)).firstOrNull?.left;
     final positions = {
       _Col.date: x((t) => t == 'Date'),
       _Col.type: x((t) => t == 'Type'),
@@ -180,20 +98,20 @@ MomoStatementParseResult parseMomoStatement(List<StatementGlyph> glyphs) {
         bornes.lastWhere((e) => e.value! <= left + 3, orElse: () => bornes.first).key;
 
     final corps = words.where((w) => w.y < hy - 12).toList();
-    final parColonne = <_Col, List<_Word>>{};
+    final parColonne = <_Col, List<StatementWord>>{};
     for (final w in corps) {
       (parColonne[colonne(w.left)] ??= []).add(w);
     }
 
     // Lignes d'ancrage : une date complète dans la colonne Date.
     final ancres = <(double, DateTime)>[];
-    final datesParLigne = <double, List<_Word>>{};
-    for (final w in parColonne[_Col.date] ?? const <_Word>[]) {
+    final datesParLigne = <double, List<StatementWord>>{};
+    for (final w in parColonne[_Col.date] ?? const <StatementWord>[]) {
       final cle = datesParLigne.keys.where((y) => (y - w.y).abs() <= 2.5).firstOrNull ?? w.y;
       (datesParLigne[cle] ??= []).add(w);
     }
     for (final entry in datesParLigne.entries) {
-      final m = _date.firstMatch(_texte(entry.value));
+      final m = _date.firstMatch(statementText(entry.value));
       final mois = m == null ? null : _mois[m.group(2)!.toLowerCase()];
       if (m == null || mois == null) continue;
       ancres.add((
@@ -205,7 +123,7 @@ MomoStatementParseResult parseMomoStatement(List<StatementGlyph> glyphs) {
     ancres.sort((a, b) => b.$1.compareTo(a.$1));
     if (ancres.isEmpty) continue;
 
-    final cellules = List.generate(ancres.length, (_) => <_Col, List<_Word>>{});
+    final cellules = List.generate(ancres.length, (_) => <_Col, List<StatementWord>>{});
     for (final w in corps) {
       var meilleur = 0;
       for (var i = 1; i < ancres.length; i++) {
@@ -217,7 +135,7 @@ MomoStatementParseResult parseMomoStatement(List<StatementGlyph> glyphs) {
     }
 
     for (var i = 0; i < ancres.length; i++) {
-      String cell(_Col c) => _texte(cellules[i][c] ?? const []);
+      String cell(_Col c) => statementText(cellules[i][c] ?? const []);
       String chiffres(_Col c) => cell(c).replaceAll('FCFA', '').replaceAll(RegExp(r'\s'), '');
       final montant = int.tryParse(chiffres(_Col.montant).replaceAll('+', ''));
       final id = chiffres(_Col.id);

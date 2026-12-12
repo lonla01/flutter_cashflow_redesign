@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -5,6 +7,7 @@ import 'package:intl/intl.dart';
 
 import '../db/app_database.dart';
 import '../parsing/sms_listener.dart';
+import '../services/afriland_statement_import_service.dart';
 import '../services/categorization_service.dart';
 import '../services/momo_statement_import_service.dart';
 import '../theme/app_theme.dart';
@@ -25,9 +28,53 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _scanEnCours = false;
-  bool _importEnCours = false;
+  /// Import de relevé en cours (un seul à la fois), ou null.
+  _ImportReleve? _importEnCours;
 
-  Future<void> _importerReleveMomo() async {
+  Future<void> _importerReleveMomo() => _importerReleve(
+        _ImportReleve.momo,
+        (octets) async {
+          final resume = await MomoStatementImportService(
+            AppDatabase.instance,
+            CategorizationService(AppDatabase.instance),
+          ).importer(octets);
+          return (
+            lues: resume.lues,
+            importees: resume.importees,
+            dejaPresentes: resume.dejaPresentes,
+            debut: resume.debut,
+            fin: resume.fin,
+            avertissement: resume.incoherencesSolde > 0
+                ? 'Attention : ${resume.incoherencesSolde} incohérence(s) de solde '
+                    'détectée(s), certaines lignes ont peut-être été mal lues. '
+                    'Vérifiez-les dans la liste.'
+                : null,
+          );
+        },
+      );
+
+  Future<void> _importerReleveAfriland() => _importerReleve(
+        _ImportReleve.afriland,
+        (octets) async {
+          final resume = await AfrilandStatementImportService(
+            AppDatabase.instance,
+            CategorizationService(AppDatabase.instance),
+          ).importer(octets);
+          return (
+            lues: resume.lues,
+            importees: resume.importees,
+            dejaPresentes: resume.dejaPresentes,
+            debut: resume.debut,
+            fin: resume.fin,
+            avertissement: null,
+          );
+        },
+      );
+
+  Future<void> _importerReleve(
+    _ImportReleve type,
+    Future<_ResumeImport> Function(Uint8List octets) importer,
+  ) async {
     final choix = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: const ['pdf'],
@@ -36,12 +83,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final octets = choix?.files.single.bytes;
     if (octets == null) return;
 
-    setState(() => _importEnCours = true);
+    setState(() => _importEnCours = type);
     try {
-      final resume = await MomoStatementImportService(
-        AppDatabase.instance,
-        CategorizationService(AppDatabase.instance),
-      ).importer(octets);
+      final resume = await importer(octets);
       if (!mounted) return;
       final jour = DateFormat('dd/MM/yyyy');
       await showDialog<void>(
@@ -52,9 +96,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             '${resume.lues} transactions lues, du ${jour.format(resume.debut)} '
             'au ${jour.format(resume.fin)}.\n\n'
             '${resume.importees} ajoutée(s), ${resume.dejaPresentes} déjà présente(s).'
-            '${resume.incoherencesSolde > 0 ? '\n\nAttention : ${resume.incoherencesSolde} '
-                'incohérence(s) de solde détectée(s), certaines lignes ont peut-être été '
-                'mal lues. Vérifiez-les dans la liste.' : ''}',
+            '${resume.avertissement != null ? '\n\n${resume.avertissement}' : ''}',
           ),
           actions: [
             TextButton(
@@ -70,7 +112,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         SnackBar(content: Text("Import impossible : $e")),
       );
     } finally {
-      if (mounted) setState(() => _importEnCours = false);
+      if (mounted) setState(() => _importEnCours = null);
     }
   }
 
@@ -129,6 +171,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Widget _ligneImport(
+    _ImportReleve type, {
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    final enCours = _importEnCours == type;
+    return _SettingsRow(
+      icon: Icons.picture_as_pdf_outlined,
+      title: title,
+      subtitle: enCours ? 'Lecture du relevé en cours...' : subtitle,
+      trailing: enCours
+          ? const SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : null,
+      onTap: _importEnCours != null ? null : onTap,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -152,20 +216,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onTap: _scanEnCours ? null : _rescannerSms,
           ),
           const SizedBox(height: 12),
-          _SettingsRow(
-            icon: Icons.picture_as_pdf_outlined,
+          _ligneImport(
+            _ImportReleve.momo,
             title: 'Importer un relevé MTN MoMo',
-            subtitle: _importEnCours
-                ? 'Lecture du relevé en cours...'
-                : "Relevé PDF exporté depuis l'app MoMo (ex. sur iPhone)",
-            trailing: _importEnCours
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : null,
-            onTap: _importEnCours ? null : _importerReleveMomo,
+            subtitle: "Relevé PDF exporté depuis l'app MoMo (ex. sur iPhone)",
+            onTap: _importerReleveMomo,
+          ),
+          const SizedBox(height: 12),
+          _ligneImport(
+            _ImportReleve.afriland,
+            title: 'Importer un relevé Afriland',
+            subtitle: 'Relevé PDF de transactions Afriland First Bank',
+            onTap: _importerReleveAfriland,
           ),
           const SizedBox(height: 12),
           _SettingsRow(
@@ -252,3 +314,14 @@ class _SettingsRow extends StatelessWidget {
     );
   }
 }
+
+enum _ImportReleve { momo, afriland }
+
+typedef _ResumeImport = ({
+  int lues,
+  int importees,
+  int dejaPresentes,
+  DateTime debut,
+  DateTime fin,
+  String? avertissement,
+});

@@ -14,7 +14,9 @@ double _numRequis(Object? value) => _num(value)!;
 /// Opérateur source de la transaction. [manuel] couvre toute transaction
 /// saisie à la main (formulaire libre ou photo de reçu) plutôt que
 /// détectée dans un SMS d'opérateur — voir AddTransactionScreen.
-enum TransactionSource { orangeMoney, mtnMomo, manuel }
+/// [afrilandBank] : transaction importée d'un relevé PDF Afriland First Bank
+/// (voir lib/parsing/afriland_statement_parser.dart).
+enum TransactionSource { orangeMoney, mtnMomo, manuel, afrilandBank }
 
 /// Type de transaction reconnu par le moteur de parsing.
 enum TransactionType {
@@ -34,12 +36,14 @@ String sourceToString(TransactionSource s) => switch (s) {
       TransactionSource.orangeMoney => 'orange_money',
       TransactionSource.mtnMomo => 'mtn_momo',
       TransactionSource.manuel => 'manuel',
+      TransactionSource.afrilandBank => 'afriland_bank',
     };
 
 TransactionSource sourceFromString(String s) => switch (s) {
       'orange_money' => TransactionSource.orangeMoney,
       'mtn_momo' => TransactionSource.mtnMomo,
       'manuel' => TransactionSource.manuel,
+      'afriland_bank' => TransactionSource.afrilandBank,
       _ => throw ArgumentError('source inconnue: $s'),
     };
 
@@ -48,6 +52,7 @@ String sourceLabel(TransactionSource s) => switch (s) {
       TransactionSource.orangeMoney => 'Orange Money',
       TransactionSource.mtnMomo => 'MTN Mobile Money',
       TransactionSource.manuel => 'Saisie manuelle',
+      TransactionSource.afrilandBank => 'Afriland First Bank',
     };
 
 /// Libellé affiché à l'utilisateur (saisie manuelle, rapports).

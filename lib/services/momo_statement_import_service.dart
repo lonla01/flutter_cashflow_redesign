@@ -1,14 +1,11 @@
 import 'dart:typed_data';
 
-import 'package:pdfrx/pdfrx.dart';
-
 import '../db/app_database.dart';
 import '../parsing/momo_statement_parser.dart';
 import 'categorization_service.dart';
+import 'statement_pdf_extractor.dart';
 
-/// Extrait les caractères positionnés de toutes les pages d'un PDF.
-/// Remplaçable dans les tests, pour ne pas dépendre de PDFium.
-typedef StatementGlyphExtractor = Future<List<StatementGlyph>> Function(Uint8List pdf);
+export 'statement_pdf_extractor.dart' show StatementGlyphExtractor;
 
 /// Le fichier choisi n'est pas un relevé MTN MoMo lisible.
 class MomoStatementFormatException implements Exception {
@@ -80,29 +77,5 @@ class MomoStatementImportService {
     );
   }
 
-  static Future<List<StatementGlyph>> extrairePdf(Uint8List pdf) async {
-    await pdfrxFlutterInitialize();
-    final doc = await PdfDocument.openData(pdf);
-    try {
-      final glyphs = <StatementGlyph>[];
-      for (final page in doc.pages) {
-        final texte = await page.loadText();
-        if (texte == null) continue;
-        for (var i = 0; i < texte.fullText.length; i++) {
-          final r = texte.charRects[i];
-          glyphs.add(StatementGlyph(
-            page: page.pageNumber,
-            char: texte.fullText[i],
-            left: r.left,
-            top: r.top,
-            right: r.right,
-            bottom: r.bottom,
-          ));
-        }
-      }
-      return glyphs;
-    } finally {
-      await doc.dispose();
-    }
-  }
+  static Future<List<StatementGlyph>> extrairePdf(Uint8List pdf) => extraireGlyphesPdf(pdf);
 }
